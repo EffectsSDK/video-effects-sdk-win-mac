@@ -34,6 +34,7 @@ class CameraController : public QObject
 	Q_PROPERTY(QString cameraId READ cameraId WRITE setCameraId NOTIFY cameraIndexChanged)
 	Q_PROPERTY(QSize resolution READ resolution WRITE setResolution NOTIFY resolutionChanged)
 	Q_PROPERTY(int frameRate READ frameRate WRITE setFrameRate NOTIFY frameRateChanged)
+	Q_PROPERTY(bool unlimitedFps READ unlimitedFps WRITE setUnlimitedFps NOTIFY unlimitedFpsChanged)
 	Q_PROPERTY(QList<int> frameRates READ frameRates NOTIFY frameRatesChanged)
 	Q_PROPERTY(int activeFrameRate READ activeFrameRate NOTIFY frameRatesChanged)
 	Q_PROPERTY(QVideoSink* videoSink READ videoSink WRITE setVideoSink NOTIFY videoSinkChanged STORED false)
@@ -59,6 +60,8 @@ public:
 
 	int frameRate() const;
 	void setFrameRate(int fps);
+	bool unlimitedFps() const { return _loop.unlimitedFps(); }
+	void setUnlimitedFps(bool enabled);
 	QList<int> frameRates() const;
 	int activeFrameRate() const;
 
@@ -77,6 +80,7 @@ signals:
 	void cameraIndexChanged();
 	void resolutionChanged();
 	void frameRateChanged();
+	void unlimitedFpsChanged();
 	void frameRatesChanged();
 	void videoSinkChanged();
 	void cameraAvailableChanged();

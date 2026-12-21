@@ -14,8 +14,7 @@ struct SDKReleaser
 	}
 };
 
-// An object the SDK created. The library that made it has to be loaded when it
-// goes: whatever keeps one beyond the handler's life keeps the handler too.
+// Keep the library handler alive until all SDK objects have been released.
 template <typename T>
 using SDKUniquePtr = std::unique_ptr<T, SDKReleaser>;
 

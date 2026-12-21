@@ -213,6 +213,16 @@ if(WIN32)
 	endif()
 endif()
 
+if(WIN32 AND VBSDK_LOCAL_DEVELOPMENT AND TARGET Qt6::windeployqt)
+	add_custom_command(TARGET SampleQml POST_BUILD
+		COMMAND "$<TARGET_FILE:Qt6::windeployqt>"
+			--no-translations
+			--qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
+			"$<TARGET_FILE:SampleQml>"
+		VERBATIM
+	)
+endif()
+
 if(WIN32 AND TARGET Qt6::windeployqt)
 	add_custom_target(DeployQt
 		COMMAND "$<TARGET_FILE:Qt6::windeployqt>"

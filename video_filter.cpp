@@ -51,7 +51,7 @@ SDKUniquePtr<tsvb::IFrame> VideoFilter::process(const camera::Nv12Image& image)
 	if (!isValid()) {
 		return nullptr;
 	}
-	// Referenced, not copied: the frame lives no longer than this call.
+	// The camera keeps the NV12 planes alive throughout this call, so we can skip the copy.
 	SDKUniquePtr<tsvb::IFrame> input(_frameFactory->createNV12(
 		const_cast<std::uint8_t*>(image.y),
 		image.yBytesPerLine,
@@ -96,7 +96,7 @@ PixelBufferPtr VideoFilter::process(CVPixelBufferRef pixels)
 	}
 	SDKUniquePtr<tsvb::IFrame> output(_pipeline->process(input.get(), nullptr));
 	if (!output) {
-		// Includes noFeaturesEnabled: the caller displays the camera buffer.
+		// The caller displays the camera buffer when no effects are enabled or processing fails.
 		return nullptr;
 	}
 	auto* appleFrame = reinterpret_cast<tsvb::IAppleCompatFrame*>(
@@ -105,8 +105,8 @@ PixelBufferPtr VideoFilter::process(CVPixelBufferRef pixels)
 		return nullptr;
 	}
 
-	// The IFrame owns the buffer toCVPixelBuffer() returns: retain it before the
-	// IFrame goes. After this call the IFrame cannot go to the pipeline again.
+	// Retain the pixel buffer before releasing its owner, the output frame.
+	// After toCVPixelBuffer(), the frame can no longer be used in the pipeline.
 	return retainPixelBuffer(appleFrame->toCVPixelBuffer());
 }
 #endif

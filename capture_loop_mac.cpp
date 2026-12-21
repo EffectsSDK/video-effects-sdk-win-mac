@@ -5,7 +5,7 @@
 
 #include <utility>
 
-QVideoFrame CaptureLoop::filterFrame(std::unique_ptr<camera::IFrame> captured)
+QVideoFrame CaptureLoop::filterFrame(const std::shared_ptr<const camera::IFrame>& captured)
 {
 	QVideoFrame frame;
 	if (_filter) {

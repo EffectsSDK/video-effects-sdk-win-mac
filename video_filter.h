@@ -22,18 +22,18 @@ public:
 #ifdef __APPLE__
 	PixelBufferPtr process(CVPixelBufferRef pixels);
 #else
-	// NV12 of the image's colors; null also when no effect is enabled.
+	// Returns an NV12 frame or nullptr if processing fails or no effect is enabled.
 	SDKUniquePtr<tsvb::IFrame> process(const camera::Nv12Image& image);
 #endif
 
-	// Held by whatever keeps a frame from process() after this filter is gone.
+	// Keep the handler alive for as long as you hold a frame returned by process().
 	std::shared_ptr<SDKLibraryHandler> sdkHandler() const;
 
 	tsvb::IPipeline& pipeline();
 	tsvb::IFrameFactory& frameFactory();
 
 private:
-	// First, so that the library outlives everything below.
+	// Declare the handler first so the library outlives all SDK objects.
 	std::shared_ptr<SDKLibraryHandler> _handler;
 	SDKUniquePtr<tsvb::IFrameFactory> _frameFactory;
 	SDKUniquePtr<tsvb::IPipeline> _pipeline;

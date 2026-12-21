@@ -45,7 +45,9 @@ public:
 	std::unique_ptr<IFrame> read(std::chrono::milliseconds timeout)
 	{
 		std::unique_lock<std::mutex> lock(_mutex);
-		_condVar.wait_for(lock, timeout, [this] { return _latest || _error; });
+		if (timeout > std::chrono::milliseconds::zero()) {
+			_condVar.wait_for(lock, timeout, [this] { return _latest || _error; });
+		}
 		if (_error) throw Error(*_error);
 		return std::exchange(_latest, nullptr);
 	}

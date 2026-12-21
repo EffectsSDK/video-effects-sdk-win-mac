@@ -52,6 +52,8 @@ QString describe(tsvb::PipelineError error)
 		return QStringLiteral("an enabled effect is not available on that backend");
 	case tsvb::PipelineErrorCode::invalidUsage:
 		return QStringLiteral("the SDK is used against its documentation");
+	case tsvb::PipelineErrorCode::deviceLost:
+		return QStringLiteral("the processing engine lost its GPU device");
 	default:
 		return QStringLiteral("error %1").arg(error);
 	}
@@ -68,8 +70,12 @@ SampleController::SampleController(QObject* parent)
 	if (_filter.isValid()) {
 		tsvb::IPipeline& pipeline = _filter.pipeline();
 		SDKUniquePtr<tsvb::IPipelineConfiguration> config(pipeline.copyConfiguration());
-		_gpuBackend = (tsvb::GPU == config->getBackend());
+		_gpuPreference = config->getGPUPreference();
 		_preset = config->getSegmentationPreset();
+		const int backends = config->getSegmentationMLBackends();
+		if (0 == (backends & tsvb::mlBackendGPU)) {
+			_segmentationBackend = CPU;
+		}
 		_appleNeuralEngineEnabled = (0 != (config->getSegmentationMLBackends() & tsvb::mlBackendAppleNeuralEngine));
 
 		_beautificationLevel = pipeline.getBeautificationLevel();
@@ -90,7 +96,7 @@ SampleController::SampleController(QObject* parent)
 		_colorCorrectionVibrance = colorParam(tsvb::colorCorrectionParamVibrance);
 		_colorCorrectionContrast = colorParam(tsvb::colorCorrectionParamContrast);
 		_colorCorrectionUpdatePeriodMs = colorParam(tsvb::colorCorrectionParamUpdatePeriodMs);
-		// The SDK has one power for all three color modes.
+		// All three color modes share the same power setting in the SDK.
 		_colorCorrectionPower = colorParam(tsvb::colorCorrectionParamPower);
 		_colorGradingPower = _colorCorrectionPower;
 		_colorFilterPower = _colorCorrectionPower;
@@ -123,34 +129,20 @@ bool SampleController::sdkAvailable() const
 	return _filter.isValid();
 }
 
-bool SampleController::gpuBackend() const
+void SampleController::setGpuPreference(int preference)
 {
-	return _gpuBackend;
-}
-
-void SampleController::setGpuBackend(bool gpu)
-{
-	if (!_filter.isValid() || (gpu == _gpuBackend)) {
-		emit gpuBackendChanged();
-		return;
-	}
-
-	const QString backend = gpu ? QStringLiteral("GPU") : QStringLiteral("CPU");
-	const tsvb::PipelineError error = (!gpu && _beautificationEnabled)
-		? tsvb::PipelineError(tsvb::PipelineErrorCode::enabledUnsupportedFeatures)
-		: configure([gpu](tsvb::IPipelineConfiguration& config) {
-			config.setBackend(gpu ? tsvb::GPU : tsvb::CPU);
+	if (_filter.isValid() && _gpuPreference != preference) {
+		const auto requested = static_cast<tsvb::GPUPreference>(preference);
+		const auto error = configure([requested](tsvb::IPipelineConfiguration& config) {
+			config.setGPUPreference(requested);
 		});
-	if (succeeded(error)) {
-		_gpuBackend = gpu;
+		if (succeeded(error)) {
+			_gpuPreference = requested;
+		} else {
+			emit errorOccurred(QStringLiteral("Failed to change the GPU preference: %1.").arg(describe(error)));
+		}
 	}
-	else if (tsvb::PipelineErrorCode::enabledUnsupportedFeatures == error) {
-		emit errorOccurred(QStringLiteral("Some enabled effects are not supported by the %1 backend. Turn them off before switching the backend.").arg(backend));
-	}
-	else {
-		emit errorOccurred(QStringLiteral("Failed to switch to the %1 backend: %2.").arg(backend, describe(error)));
-	}
-	emit gpuBackendChanged();
+	emit gpuPreferenceChanged();
 }
 
 int SampleController::preset() const
@@ -175,6 +167,25 @@ void SampleController::setPreset(int preset)
 		emit errorOccurred(QStringLiteral("Failed to switch the preset: %1.").arg(describe(error)));
 	}
 	emit presetChanged();
+}
+
+void SampleController::setSegmentationBackend(SegmentationBackend backend)
+{
+	if (_filter.isValid() && backend != _segmentationBackend) {
+		const auto error = configure([backend](tsvb::IPipelineConfiguration& config) {
+			int backends = config.getSegmentationMLBackends() & ~tsvb::mlBackendGPU;
+			if (DirectX == backend) {
+				backends |= tsvb::mlBackendGPU;
+			}
+			config.setSegmentationMLBackends(backends | tsvb::mlBackendCPU);
+		});
+		if (succeeded(error)) {
+			_segmentationBackend = backend;
+		} else {
+			emit errorOccurred(QStringLiteral("Failed to switch segmentation: %1.").arg(describe(error)));
+		}
+	}
+	emit segmentationBackendChanged();
 }
 
 bool SampleController::appleNeuralEngineEnabled() const
@@ -222,6 +233,19 @@ void SampleController::setBlurEnabled(bool enabled)
 		&SampleController::blurEnabledChanged,
 		QStringLiteral("Blur")
 	);
+}
+
+void SampleController::setBlurPower(float power)
+{
+	if ((power >= 0.0f) && (power <= 1.0f) && (power != _blurPower)) {
+		const auto error = _blurEnabled ? _filter.pipeline().enableBlurBackground(power) : tsvb::PipelineErrorCode::ok;
+		if (succeeded(error)) {
+			_blurPower = power;
+		} else {
+			emit errorOccurred(QStringLiteral("Failed to change the blur power: %1.").arg(describe(error)));
+		}
+	}
+	emit blurPowerChanged();
 }
 
 bool SampleController::replaceEnabled() const
@@ -296,11 +320,6 @@ bool SampleController::beautificationEnabled() const
 
 void SampleController::setBeautificationEnabled(bool enabled)
 {
-	if (enabled && !_gpuBackend && _filter.isValid() && !_beautificationEnabled) {
-		emit errorOccurred(QStringLiteral("Beautification is not available on the CPU backend."));
-		emit beautificationEnabledChanged();
-		return;
-	}
 	toggle(
 		_beautificationEnabled, enabled,
 		[this](tsvb::IPipeline& pipeline) {
@@ -622,7 +641,7 @@ void SampleController::setColorFilterIndex(int index)
 	if (colorFilterEnabled()) {
 		const tsvb::PipelineError error = applyColorMode(ColorMode::filter);
 		if (!succeeded(error)) {
-			// The SDK keeps the filter it had.
+			// Restore the selection to match the filter still active in the SDK.
 			_colorFilterIndex = previous;
 			emit errorOccurred(QStringLiteral("Failed to switch the color filter: %1 (%2).")
 				.arg(QDir::toNativeSeparators(colorFilterPath(index)), describe(error)));
@@ -705,8 +724,7 @@ void SampleController::connectParams()
 		_filter.pipeline().setSharpeningPower(float(_sharpeningPower));
 	});
 
-	// The three color modes share one power in the SDK: each slider drives it
-	// only while its own mode is the one on.
+	// Only the active mode's slider updates the shared power setting.
 	auto connectPower = [this](void (SampleController::*signal)(), ColorMode mode) {
 		connect(this, signal, this, [this, mode] {
 			if (mode == _colorMode) {
@@ -794,10 +812,6 @@ void SampleController::toggle(
 		if (succeeded(error)) {
 			state = true;
 		}
-		else if (tsvb::PipelineErrorCode::notSupportedByBackend == error) {
-			emit errorOccurred(QStringLiteral("%1 is not available on the %2 backend.")
-				.arg(name, _gpuBackend ? QStringLiteral("GPU") : QStringLiteral("CPU")));
-		}
 		else {
 			emit errorOccurred(QStringLiteral("Failed to enable %1: %2.").arg(name, describe(error)));
 		}
@@ -841,7 +855,7 @@ tsvb::PipelineError SampleController::applyColorMode(ColorMode mode)
 	tsvb::PipelineError error = tsvb::PipelineErrorCode::ok;
 	switch (mode) {
 	case ColorMode::none:
-		// Any of the three turns the whole stage off.
+		// Disabling color correction also disables grading and filtering.
 		pipeline.disableColorCorrection();
 		break;
 	case ColorMode::correction:

@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtMultimedia
 
 import SampleQml
@@ -33,6 +34,20 @@ ApplicationWindow {
         font.capitalization: Font.AllUppercase
         font.letterSpacing: 1
         opacity: 0.6
+    }
+
+    component FramedToggleButton: ToolButton {
+        id: button
+        checkable: true
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: 4
+            color: "transparent"
+            border.color: button.checked ? button.Material.accent : button.palette.buttonText
+            opacity: button.checked ? 1 : 0.55
+        }
     }
 
     Connections {
@@ -124,13 +139,18 @@ ApplicationWindow {
             }
 
             ComboBox {
-                Layout.preferredWidth: 100
-                enabled: count > 0
-                model: window.controller.camera.frameRates.map(fps => fps + " fps")
-                currentIndex: window.controller.camera.frameRates.indexOf(
-                    window.controller.camera.activeFrameRate)
-                onActivated: index => window.controller.camera.frameRate =
-                    window.controller.camera.frameRates[index]
+                readonly property CameraController camera: window.controller.camera
+                Layout.minimumWidth: 160
+                enabled: camera.cameras.length > 0
+                model: (camera.frameRates.length ? camera.frameRates.map(fps => fps + " fps")
+                                                 : ["Camera fps"]).concat(["Unlimited fps"])
+                currentIndex: camera.unlimitedFps ? count - 1
+                    : Math.max(0, camera.frameRates.indexOf(camera.activeFrameRate))
+                onActivated: index => {
+                    camera.unlimitedFps = (index === count - 1);
+                    if (index < camera.frameRates.length)
+                        camera.frameRate = camera.frameRates[index];
+                }
             }
 
             ToolSeparator {}
@@ -147,31 +167,88 @@ ApplicationWindow {
                 onActivated: index => window.controller.preset = index
             }
 
-            ToolSeparator {}
-
-            TabBar {
-                id: backendBar
-
-                Layout.preferredWidth: 160
+            RowLayout {
+                spacing: 3
+                visible: "windows" === Qt.platform.os
                 enabled: window.controller.sdkAvailable
-                background: null
-                currentIndex: window.controller.gpuBackend ? 0 : 1
 
-
-                TabButton {
-                    text: "GPU"
-                    onClicked: window.controller.gpuBackend = true
+                ComboBox {
+                    Layout.preferredWidth: 150
+                    Accessible.name: "ML Inference Backend"
+                    ToolTip.text: Accessible.name
+                    ToolTip.visible: hovered
+                    model: ["GPU ML", "CPU ML"]
+                    currentIndex: window.controller.segmentationBackend
+                    onActivated: index => window.controller.segmentationBackend = index
                 }
 
-                TabButton {
-                    text: "CPU"
-                    onClicked: window.controller.gpuBackend = false
+                ToolButton {
+                    id: gpuMenuButton
+
+                    Layout.minimumWidth: 60
+                    Layout.minimumHeight: 48
+                    Accessible.name: "GPU preference"
+                    ToolTip.text: "GPU preference"
+                    ToolTip.visible: hovered
+                    onClicked: gpuMenu.open()
+
+                    contentItem: Item {
+                        implicitWidth: 28
+                        implicitHeight: 28
+
+                        Shape {
+                            anchors.centerIn: parent
+                            id: gpuIcon
+                            width: 28
+                            height: 28
+                            readonly property color ink: gpuMenuButton.enabled
+                                ? gpuMenuButton.Material.accent : gpuMenuButton.palette.buttonText
+                            preferredRendererType: Shape.CurveRenderer
+
+                            ShapePath {
+                                strokeColor: gpuIcon.ink
+                                strokeWidth: 1.2
+                                capStyle: ShapePath.RoundCap
+                                fillColor: "transparent"
+                                // Chip outline and three pins on each side.
+                                PathSvg { path: "M 7,4.5 H 21 Q 23.5,4.5 23.5,7 V 21 Q 23.5,23.5 21,23.5 H 7 Q 4.5,23.5 4.5,21 V 7 Q 4.5,4.5 7,4.5 Z" }
+                                PathSvg { path: "M 9,1 V 4.5 M 14,1 V 4.5 M 19,1 V 4.5 M 9,23.5 V 27 M 14,23.5 V 27 M 19,23.5 V 27" }
+                                PathSvg { path: "M 1,9 H 4.5 M 1,14 H 4.5 M 1,19 H 4.5 M 23.5,9 H 27 M 23.5,14 H 27 M 23.5,19 H 27" }
+                                PathSvg { path: "M 11,21 L 17,7" }
+                            }
+                            ShapePath {
+                                strokeWidth: -1
+                                fillColor: gpuIcon.ink
+                                // Leaf with a cut-in vein, and lightning bolt.
+                                PathSvg { path: "M 7.3,17.5 Q 5.8,10.7 13.6,9 Q 13.5,16.7 8.1,16.8 L 10.9,12.6 Z" }
+                                PathSvg { path: "M 19.8,10 L 15,16 H 17.6 L 16.4,20.6 L 21.6,13.8 H 18.9 Z" }
+                            }
+                        }
+                    }
+
+                    Menu {
+                        id: gpuMenu
+                        y: gpuMenuButton.height
+
+                        component PreferenceItem: MenuItem {
+                            required property int preference
+                            checkable: true
+                            autoExclusive: true
+                            checked: window.controller.gpuPreference === preference
+                            onTriggered: window.controller.gpuPreference = preference
+                        }
+
+                        PreferenceItem { text: "System default"; preference: 0 }
+                        PreferenceItem { text: "Low power"; preference: 1 }
+                        PreferenceItem { text: "High performance"; preference: 2 }
+                    }
                 }
             }
 
             Switch {
                 text: "Apple Neural Engine"
-                enabled: window.controller.sdkAvailable && (Qt.platform.os === "osx")
+                visible: Qt.platform.os === "osx"
+                enabled: window.controller.sdkAvailable
                 checked: window.controller.appleNeuralEngineEnabled
                 onToggled: window.controller.appleNeuralEngineEnabled = checked
             }
@@ -230,9 +307,9 @@ ApplicationWindow {
                         const camera = window.controller.camera;
                         const parts = [];
                         parts.push(camera.frameTimeMs.toFixed(1) + " ms per frame");
-                        parts.push(camera.fps.toFixed(1) + " fps");
-                        parts.push(camera.frameSize.width + "×" + camera.frameSize.height);
-                        return parts.join("  ·  ");
+                        parts.push(camera.fps.toFixed(1) + " processing fps");
+                        parts.push(camera.frameSize.width + "\u00d7" + camera.frameSize.height);
+                        return parts.join("  \u00b7  ");
                     }
                 }
             }
@@ -277,8 +354,16 @@ ApplicationWindow {
 
                         FeatureCard {
                             title: "Blur"
+                            resettable: true
+                            onResetRequested: window.controller.resetToDefaults(["blurPower"])
                             checked: window.controller.blurEnabled
                             onToggled: checked => window.controller.blurEnabled = checked
+
+                            LabeledSlider {
+                                title: "Power"
+                                value: window.controller.blurPower
+                                onMoved: value => window.controller.blurPower = value
+                            }
                         }
 
                         FeatureCard {
@@ -288,7 +373,7 @@ ApplicationWindow {
 
                             Button {
                                 Layout.fillWidth: true
-                                text: "Open Background…"
+                                text: "Open Background\u2026"
                                 onClicked: backgroundDialog.open()
                             }
                         }
@@ -301,7 +386,6 @@ ApplicationWindow {
                             title: "Beautification"
                             resettable: true
                             onResetRequested: window.controller.resetToDefaults(["beautificationLevel"])
-                            enabled: window.controller.gpuBackend
                             checked: window.controller.beautificationEnabled
                             onToggled: checked => window.controller.beautificationEnabled = checked
 
@@ -330,7 +414,6 @@ ApplicationWindow {
                             title: "Portrait Lighting"
                             resettable: true
                             onResetRequested: window.controller.resetToDefaults(["portraitLightStrength", "portraitBackgroundDarkening"])
-                            enabled: window.controller.gpuBackend
                             checked: window.controller.portraitLightingEnabled
                             onToggled: checked => window.controller.portraitLightingEnabled = checked
 
@@ -353,7 +436,6 @@ ApplicationWindow {
 
                         FeatureCard {
                             title: "Noise Suppression"
-                            enabled: window.controller.gpuBackend
                             checked: window.controller.noiseSuppressionEnabled
                             onToggled: checked => window.controller.noiseSuppressionEnabled = checked
                         }
@@ -362,7 +444,6 @@ ApplicationWindow {
                             title: "Low Light Adjustment"
                             resettable: true
                             onResetRequested: window.controller.resetToDefaults(["lowLightPower"])
-                            enabled: window.controller.gpuBackend
                             checked: window.controller.lowLightEnabled
                             onToggled: checked => window.controller.lowLightEnabled = checked
 
@@ -395,7 +476,6 @@ ApplicationWindow {
                             title: "Color Correction"
                             resettable: true
                             onResetRequested: window.controller.resetToDefaults(["colorCorrectionPower", "colorCorrectionWhiteBalance", "colorCorrectionExposure", "colorCorrectionTemperature", "colorCorrectionTint", "colorCorrectionVibrance", "colorCorrectionContrast", "colorCorrectionUpdatePeriodMs"])
-                            enabled: window.controller.gpuBackend
                             checked: window.controller.colorCorrectionEnabled
                             onToggled: checked => window.controller.colorCorrectionEnabled = checked
 
@@ -479,7 +559,7 @@ ApplicationWindow {
 
                             Button {
                                 Layout.fillWidth: true
-                                text: "Open Reference…"
+                                text: "Open Reference\u2026"
                                 onClicked: gradingReferenceDialog.open()
                             }
 

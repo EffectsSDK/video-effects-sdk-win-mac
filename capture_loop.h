@@ -30,6 +30,8 @@ public:
 	~CaptureLoop() override;
 
 	void setVideoFilter(VideoFilter* filter);
+	bool unlimitedFps() const { return _unlimitedFps; }
+	void setUnlimitedFps(bool enabled) { _unlimitedFps = enabled; }
 
 	void start(camera::Capturer& capturer);
 	void stop();
@@ -37,7 +39,7 @@ public:
 
 	struct Counters
 	{
-		int captured = 0;
+		int processed = 0;
 		std::chrono::nanoseconds processingTime{ 0 };
 	};
 
@@ -50,7 +52,7 @@ signals:
 
 private:
 	void run(camera::Capturer& capturer);
-	QVideoFrame filterFrame(std::unique_ptr<camera::IFrame> captured);
+	QVideoFrame filterFrame(const std::shared_ptr<const camera::IFrame>& captured);
 	void setAvailable(bool available);
 	void publishFrame(const QVideoFrame& frame);
 
@@ -58,6 +60,7 @@ private:
 	std::atomic<bool> _running = false;
 	std::atomic<bool> _stopRequested = false;
 	std::atomic<bool> _available = false;
+	std::atomic<bool> _unlimitedFps = false;
 	std::mutex _countersMutex;
 	Counters _counters;
 	std::mutex _frameMutex;

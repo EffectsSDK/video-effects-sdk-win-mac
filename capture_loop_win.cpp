@@ -34,7 +34,7 @@ QAbstractVideoBuffer::MapData nv12MapData(uchar* y, int yBytesPerLine, uchar* uv
 class CameraBuffer : public QAbstractVideoBuffer
 {
 public:
-	explicit CameraBuffer(std::unique_ptr<camera::IFrame> frame)
+	explicit CameraBuffer(std::shared_ptr<const camera::IFrame> frame)
 		: _frame(std::move(frame))
 	{ }
 
@@ -65,10 +65,10 @@ public:
 	}
 
 private:
-	const std::unique_ptr<camera::IFrame> _frame;
+	const std::shared_ptr<const camera::IFrame> _frame;
 };
 
-// A frame of the SDK, locked while Qt maps it.
+// Keep the SDK frame locked while Qt maps its pixels.
 class SDKBuffer : public QAbstractVideoBuffer
 {
 public:
@@ -111,7 +111,7 @@ public:
 	}
 
 private:
-	// First, so that the library outlives the frame.
+	// Declare the handler first so the library outlives the frame.
 	std::shared_ptr<SDKLibraryHandler> _sdkHandler;
 	SDKUniquePtr<tsvb::IFrame> _frame;
 	SDKUniquePtr<tsvb::ILockedFrameData> _lockedData;
@@ -119,7 +119,7 @@ private:
 
 }
 
-QVideoFrame CaptureLoop::filterFrame(std::unique_ptr<camera::IFrame> captured)
+QVideoFrame CaptureLoop::filterFrame(const std::shared_ptr<const camera::IFrame>& captured)
 {
 	if (_filter) {
 		SDKUniquePtr<tsvb::IFrame> processed = _filter->process(captured->image());
@@ -127,5 +127,5 @@ QVideoFrame CaptureLoop::filterFrame(std::unique_ptr<camera::IFrame> captured)
 			return QVideoFrame(std::make_unique<SDKBuffer>(_filter->sdkHandler(), std::move(processed)));
 		}
 	}
-	return QVideoFrame(std::make_unique<CameraBuffer>(std::move(captured)));
+	return QVideoFrame(std::make_unique<CameraBuffer>(captured));
 }

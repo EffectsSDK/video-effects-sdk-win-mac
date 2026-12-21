@@ -75,6 +75,15 @@ void ControllerSettings::load(SampleController& controller)
 		}
 	);
 
+#ifdef Q_OS_WIN
+	if (QStringLiteral("CustomCPU") == _settings.value("segmentationBackend").toString()) {
+		_settings.setValue("segmentationBackend", QStringLiteral("CPU"));
+	}
+	if (!_settings.contains("segmentationBackend") && _settings.contains("gpuSegmentation")) {
+		_settings.setValue("segmentationBackend", _settings.value("gpuSegmentation").toBool()
+			? QStringLiteral("DirectX") : QStringLiteral("CPU"));
+	}
+#endif
 	loadProperties(controller);
 	loadProperties(*controller.camera());
 

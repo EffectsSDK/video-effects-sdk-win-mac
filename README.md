@@ -8,17 +8,36 @@ see how to integrate it into your project.
 
 ## Trial Evaluation
 
-A Customer ID is required for the Effects SDK.
+The sample uses a customer ID for online authorization.
 
 To create a Customer ID, view pricing, and activate trials, please register on the developer portal here [effectssdk.ai](https://effectssdk.ai/cp/registration) website.
 
 ## Technical Details
 
-- Windows 10/11 x64. x86 applications are supported on x64 Windows.
+- Windows 10 and 11. The SDK ships separate x86 and x64 libraries.
 - macOS 11 and newer, Apple silicon and Intel. The sample itself needs macOS 12, as Qt 6.8 does.
-- Frames are processed on the GPU (DirectX 11 on Windows, Metal on macOS) or on the CPU.
-- ML inference runs on the CPU on Windows; on macOS through Core ML, on the CPU, the GPU or the Apple Neural Engine.
+- The sample uses the GPU pipeline (DirectX 11 on Windows, Metal on macOS).
+- On Windows, choose GPU ML (Direct3D 11 with CPU fallback) or CPU ML for segmentation.
+  Both modes require a GPU with Direct3D feature level 11_0 or higher for effects.
+  CPU inference requires SSE4.1 and can use AVX2 and FMA when both are available.
+- On macOS, ML inference uses Core ML on the CPU, GPU or Apple Neural Engine.
 - 2 segmentation presets: Quality and Balanced.
+
+## Unlimited fps
+
+To measure how fast the SDK can process frames, enable an effect and select **Unlimited fps** in the
+frame rate menu. The camera keeps its current frame rate. Between captures, the sample processes the
+latest frame repeatedly. The preview updates only when a new frame arrives.
+
+The overlay shows two measurements.
+
+- **processing fps** counts processing passes per second, including repeats. This can exceed the camera frame rate.
+- **ms per frame** shows the average time per pass, excluding time spent waiting for the camera.
+
+To process each frame only once, select a numeric frame rate or **Camera fps**, whichever the menu offers.
+
+For help interpreting these measurements, see
+[Understanding Performance and CPU/GPU Usage](https://effectssdk.ai/sdk/desktop/docs/processing_performance.html).
 
 ## Features
 
@@ -37,42 +56,63 @@ To create a Customer ID, view pricing, and activate trials, please register on t
 
 ## Usage
 
-The entry point of the SDK is **tsvb::ISDKFactory**. On macOS link `libtsvb.dylib` and call
-**tsvb::createSDKFactory()**. On Windows either link `tsvb.lib` and call it the same way, or load `tsvb.dll` at run
-time:
+On macOS, link `libtsvb.dylib`. On Windows, link `tsvb.lib` and deploy `tsvb.dll` with
+your application. Use the files that match your application's architecture.
 
 ```cpp
-::tsvb::ISDKFactory* createFactory()
+#include <vb_sdk/sdk_factory.h>
+
+::tsvb::ISDKFactory* factory = ::tsvb::createSDKFactory();
+```
+
+On Windows, you can also load the DLL at run time if your application needs to start
+without the SDK or unload it later. Keep the module handle until you release all SDK objects.
+
+```cpp
+#include <Windows.h>
+#include <vb_sdk/sdk_factory.h>
+
+HMODULE module = ::LoadLibraryW(L"tsvb.dll");
+auto createFactory = (nullptr == module) ? nullptr :
+    reinterpret_cast<::tsvb::pfnCreateSDKFactory>(::GetProcAddress(module, "createSDKFactory"));
+::tsvb::ISDKFactory* factory = (nullptr == createFactory) ? nullptr : createFactory();
+```
+
+Authorize the factory, create a frame factory and use one pipeline per video stream.
+Process frames in order. Call `release()` on each SDK object you own. If you loaded
+the DLL at run time, call `FreeLibrary(module)` for a non-null handle after releasing
+all SDK objects and completing any asynchronous authorization.
+
+The example takes ownership of the factory from either approach above. Call
+`release()` after the last frame and release each output frame when you finish using it.
+
+```cpp
+::tsvb::IFrameFactory* frameFactory = nullptr;
+::tsvb::IPipeline* pipeline = nullptr;
+::tsvb::IReplacementController* replacementController = nullptr;
+
+void release()
 {
-    HMODULE hModule = ::LoadLibraryA("tsvb");
-    auto createSDKFactory = reinterpret_cast<::tsvb::pfnCreateSDKFactory>(
-        GetProcAddress(hModule, "createSDKFactory")
-    );
-    return createSDKFactory();
+    if (nullptr != replacementController) replacementController->release();
+    if (nullptr != pipeline) pipeline->release();
+    if (nullptr != frameFactory) frameFactory->release();
+    replacementController = nullptr;
+    pipeline = nullptr;
+    frameFactory = nullptr;
 }
-```
 
-On macOS, linked with libtsvb.dylib, and on Windows, linked with tsvb.lib:
-
-```cpp
-::tsvb::ISDKFactory* sdkFactory = ::tsvb::createSDKFactory();
-```
-
-Authorize the factory, create an **IFrameFactory** and an **IPipeline** for each video stream, enable the effects and pass the frames of the stream to **IPipeline::process()** one after another, in their order. Release every object created by the SDK with **release()**, don't use operator **delete** for them.
-
-```cpp
-bool initialize(const char* customerID, const char* backgroundPath)
+bool initialize(::tsvb::ISDKFactory* factory, const char* customerID, const char* backgroundPath)
 {
-    ::tsvb::ISDKFactory* factory = createFactory();
-    ::tsvb::IAuthResult* authResult = factory->auth(customerID, nullptr, nullptr);
-    const ::tsvb::AuthStatus status = authResult->status();
-    authResult->release();
-    if (::tsvb::AuthStatus::active != status) {
-        // Authorization failed: report the status, the SDK can't be used.
+    if (nullptr == factory) return false;
+    ::tsvb::IAuthResult* result = factory->auth(customerID, nullptr, nullptr);
+    const bool active = (nullptr != result) && (::tsvb::AuthStatus::active == result->status());
+    if (nullptr != result) result->release();
+    if (!active) {
         factory->release();
         return false;
     }
 
+    // For brevity, assume factory calls and effect setup succeed.
     frameFactory = factory->createFrameFactory();
     pipeline = factory->createPipeline();
     factory->release();
@@ -92,19 +132,10 @@ bool initialize(const char* customerID, const char* backgroundPath)
 ::tsvb::IFrame* processFrame(void* bgra, unsigned int bytesPerLine, unsigned int width, unsigned int height)
 {
     ::tsvb::IFrame* input = frameFactory->createBGRA(bgra, bytesPerLine, width, height, false);
+    if (nullptr == input) return nullptr;
     ::tsvb::IFrame* output = pipeline->process(input, nullptr);
     input->release();
     return output;
-}
-
-void release()
-{
-    frameFactory->release();
-    frameFactory = nullptr;
-    replacementController->release();
-    replacementController = nullptr;
-    pipeline->release();
-    pipeline = nullptr;
 }
 ```
 
@@ -148,8 +179,7 @@ The build copies the SDK binaries next to `build\Release\Video Effects SDK.exe`;
 libraries there with `windeployqt`. Then run the executable.
 
 For an x86 build, configure with `-A Win32` and a 32-bit MSVC 2022 Qt. Qt 6 has no prebuilt 32-bit kits, so build
-it from the source. The x86 SDK delegates the ML inference to its 64-bit helper process, `x64\TSVBEngineProc.exe`
-next to `tsvb.dll`; the build copies it too.
+it from the source. CPU inference runs in process on both architectures.
 
 To link `tsvb.lib` instead of loading `tsvb.dll` at run time, add `-DEFFECTS_SDK_LINK=ON`.
 

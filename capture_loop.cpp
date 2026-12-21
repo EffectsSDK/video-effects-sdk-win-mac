@@ -1,7 +1,6 @@
 #include "capture_loop.h"
 #include "camera/camera_capturer.h"
 
-#include <optional>
 #include <utility>
 
 namespace {
@@ -51,41 +50,50 @@ void CaptureLoop::run(camera::Capturer& capturer)
 	using namespace std::chrono;
 	QString failure;
 	auto lastFrameAt = steady_clock::now();
+	std::shared_ptr<const camera::IFrame> input;
 	while (!_stopRequested) {
+		if (!unlimitedFps()) {
+			input.reset();
+		}
 		std::unique_ptr<camera::IFrame> captured;
 		try {
-			captured = capturer.read(cameraFrameTimeout);
+			captured = capturer.read(input ? milliseconds::zero() : cameraFrameTimeout);
 		}
 		catch (const camera::Error& error) {
 			failure = QString::fromUtf8(error.what());
 			break;
 		}
-		if (!captured) {
-			if (steady_clock::now() - lastFrameAt > cameraStallTimeout) {
-				failure = QStringLiteral("The camera stopped sending frames.");
-				break;
-			}
+		const bool fresh = (nullptr != captured);
+		if (fresh) {
+			input = std::move(captured);
+			lastFrameAt = steady_clock::now();
+			setAvailable(true);
+		}
+		else if (steady_clock::now() - lastFrameAt > cameraStallTimeout) {
+			failure = QStringLiteral("The camera stopped sending frames.");
+			break;
+		}
+		else if (!input) {
 			continue;
 		}
-		lastFrameAt = steady_clock::now();
-		setAvailable(true);
 
-		const std::optional<camera::Timestamp> timestamp = captured->timestamp();
 		const auto processingStarted = steady_clock::now();
-		QVideoFrame frame = filterFrame(std::move(captured));
+		QVideoFrame frame = filterFrame(input);
 		const auto processingTime = steady_clock::now() - processingStarted;
 		if (!frame.isValid() || _stopRequested) {
 			continue;
 		}
-		if (timestamp) {
-			frame.setStartTime(duration_cast<microseconds>(*timestamp).count());
-		}
 		{
 			std::lock_guard<std::mutex> lock(_countersMutex);
-			++_counters.captured;
+			++_counters.processed;
 			_counters.processingTime += processingTime;
 		}
-		publishFrame(frame);
+		if (fresh) {
+			if (const auto timestamp = input->timestamp()) {
+				frame.setStartTime(duration_cast<microseconds>(*timestamp).count());
+			}
+			publishFrame(frame);
+		}
 	}
 	_running = false;
 	if (!failure.isEmpty()) {

@@ -135,6 +135,14 @@ void CameraController::setFrameRate(int fps)
 	emit frameRateChanged();
 }
 
+void CameraController::setUnlimitedFps(bool enabled)
+{
+	if (enabled != unlimitedFps()) {
+		_loop.setUnlimitedFps(enabled);
+		emit unlimitedFpsChanged();
+	}
+}
+
 QList<int> CameraController::frameRates() const
 {
 	return _frameRates;
@@ -308,10 +316,10 @@ void CameraController::updateMetrics()
 	const CaptureLoop::Counters counters = _loop.takeCounters();
 
 	_fps = (elapsedMs > 0)
-		? (double(counters.captured) * 1000.0 / double(elapsedMs))
+		? (double(counters.processed) * 1000.0 / double(elapsedMs))
 		: 0.0;
-	_frameTimeMs = (counters.captured > 0)
-		? (std::chrono::duration<double, std::milli>(counters.processingTime).count() / counters.captured)
+	_frameTimeMs = (counters.processed > 0)
+		? (std::chrono::duration<double, std::milli>(counters.processingTime).count() / counters.processed)
 		: 0.0;
 	emit metricsChanged();
 }

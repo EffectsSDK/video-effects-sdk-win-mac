@@ -28,15 +28,20 @@ public:
 	};
 	Q_ENUM(ColorMode)
 
+	enum SegmentationBackend { DirectX, CPU };
+	Q_ENUM(SegmentationBackend)
+
 private:
 	Q_PROPERTY(CameraController* camera READ camera CONSTANT)
 
 	Q_PROPERTY(bool sdkAvailable READ sdkAvailable CONSTANT)
-	Q_PROPERTY(bool gpuBackend READ gpuBackend WRITE setGpuBackend NOTIFY gpuBackendChanged)
+	Q_PROPERTY(int gpuPreference READ gpuPreference WRITE setGpuPreference NOTIFY gpuPreferenceChanged)
 	// SegmentationPreset order: quality, balanced.
 	Q_PROPERTY(int preset READ preset WRITE setPreset NOTIFY presetChanged)
+	Q_PROPERTY(SegmentationBackend segmentationBackend READ segmentationBackend WRITE setSegmentationBackend NOTIFY segmentationBackendChanged)
 	Q_PROPERTY(bool appleNeuralEngineEnabled READ appleNeuralEngineEnabled WRITE setAppleNeuralEngineEnabled NOTIFY appleNeuralEngineEnabledChanged)
 
+	Q_PROPERTY(float blurPower READ blurPower WRITE setBlurPower NOTIFY blurPowerChanged)
 	Q_PROPERTY(bool blurEnabled READ blurEnabled WRITE setBlurEnabled NOTIFY blurEnabledChanged)
 	Q_PROPERTY(bool replaceEnabled READ replaceEnabled WRITE setReplaceEnabled NOTIFY replaceEnabledChanged)
 	Q_PROPERTY(QUrl backgroundFile READ backgroundFile WRITE setBackgroundFile NOTIFY backgroundFileChanged)
@@ -88,17 +93,22 @@ public:
 
 	bool sdkAvailable() const;
 
-	bool gpuBackend() const;
-	void setGpuBackend(bool gpu);
+	int gpuPreference() const { return _gpuPreference; }
+	void setGpuPreference(int preference);
 
 	int preset() const;
 	void setPreset(int preset);
+
+	SegmentationBackend segmentationBackend() const { return _segmentationBackend; }
+	void setSegmentationBackend(SegmentationBackend backend);
 
 	bool appleNeuralEngineEnabled() const;
 	void setAppleNeuralEngineEnabled(bool enabled);
 
 	bool blurEnabled() const;
 	void setBlurEnabled(bool enabled);
+	float blurPower() const { return _blurPower; }
+	void setBlurPower(float power);
 
 	bool replaceEnabled() const;
 	void setReplaceEnabled(bool enabled);
@@ -165,11 +175,13 @@ public:
 	void start();
 
 signals:
-	void gpuBackendChanged();
+	void gpuPreferenceChanged();
 	void presetChanged();
+	void segmentationBackendChanged();
 	void appleNeuralEngineEnabledChanged();
 
 	void blurEnabledChanged();
+	void blurPowerChanged();
 	void replaceEnabledChanged();
 	void backgroundFileChanged();
 	void noiseSuppressionEnabledChanged();
@@ -251,15 +263,16 @@ private:
 private:
 	VideoFilter _filter;
 
-	bool _gpuBackend = true;
+	tsvb::GPUPreference _gpuPreference = tsvb::GPUPreference::systemDefault;
 	int _preset = tsvb::segmentationPresetBalanced;
+	SegmentationBackend _segmentationBackend = DirectX;
 	bool _appleNeuralEngineEnabled = false;
 
 	bool _blurEnabled = false;
 	float _blurPower = 0.5f;
 	bool _replaceEnabled = false;
 	QUrl _backgroundFile;
-	// After the filter, so that both go before the pipeline does.
+	// Declare these after _filter so both are released before the pipeline.
 	SDKUniquePtr<tsvb::IReplacementController> _replacementController;
 	SDKUniquePtr<tsvb::IFrame> _background;
 	bool _noiseSuppressionEnabled = false;
@@ -300,8 +313,7 @@ private:
 
 	QVariantMap _defaults;
 
-	// Last: its capture thread, which runs the pipeline, is joined before any SDK
-	// object above goes.
+	// Declare the camera last so its capture thread stops before SDK objects are released.
 	CameraController _camera;
 };
 
